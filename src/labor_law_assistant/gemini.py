@@ -18,10 +18,24 @@ API_URL = (
 SAFETY_REASONS = frozenset(
     {"SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII"}
 )
-TIMEOUT_SECONDS = 30
+# Also used for write and pool.
+CONNECT_TIMEOUT_SECONDS = 10
+# Seconds without receiving a byte, not the total time of an attempt.
+READ_TIMEOUT_SECONDS = 60
 # One delay per retry: 3 retries, 4 attempts in total.
 RETRY_DELAYS = (1, 2, 4)
 RETRYABLE_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+# The request has not reached Gemini, or was not fully sent: nothing was billed.
+RETRYABLE_TRANSPORT = (
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.WriteError,
+    httpx.WriteTimeout,
+    httpx.PoolTimeout,
+    httpx.ProxyError,
+)
+# The program built a bad request that never left this machine: a bug.
+LOCAL_TRANSPORT = (httpx.UnsupportedProtocol, httpx.LocalProtocolError)
 
 
 class Answer(BaseModel):
@@ -82,6 +96,26 @@ class GeminiUnavailable(Exception):
     def __init__(self, last: str) -> None:
         super().__init__(last)
         self.last = last
+
+
+class GeminiNoReply(Exception):
+    """ReadTimeout: the request reached Gemini, so it is not sent again."""
+
+    def __init__(self, attempts: int) -> None:
+        super().__init__(attempts)
+        self.attempts = attempts
+
+
+class GeminiDisconnected(Exception):
+    """Connection lost after the request may have reached Gemini."""
+
+    def __init__(self, attempts: int) -> None:
+        super().__init__(attempts)
+        self.attempts = attempts
+
+
+def make_timeout() -> httpx.Timeout:
+    return httpx.Timeout(CONNECT_TIMEOUT_SECONDS, read=READ_TIMEOUT_SECONDS)
 
 
 def build_request(question: str, *, model: str, key: str) -> httpx.Request:
@@ -160,12 +194,11 @@ def retry_reason(error: Exception) -> str | None:
     """Return the reason shown in the retry log, or None if not retryable."""
     if isinstance(error, GeminiHTTPError):
         return f"HTTP {error.status}" if error.status in RETRYABLE_STATUSES else None
-    # TimeoutException subclasses TransportError, so it must be checked first.
+    if not isinstance(error, RETRYABLE_TRANSPORT):
+        return None
     if isinstance(error, httpx.TimeoutException):
-        return f"hết thời gian chờ {TIMEOUT_SECONDS}s"
-    if isinstance(error, httpx.TransportError):
-        return "lỗi kết nối"
-    return None
+        return f"hết thời gian kết nối {CONNECT_TIMEOUT_SECONDS}s"
+    return "lỗi kết nối"
 
 
 def ask(
@@ -188,6 +221,12 @@ def ask(
         except (GeminiHTTPError, httpx.TransportError) as error:
             reason = retry_reason(error)
             if reason is None:
+                if isinstance(error, httpx.ReadTimeout):
+                    raise GeminiNoReply(retries + 1) from error
+                if isinstance(error, httpx.TransportError) and not isinstance(
+                    error, LOCAL_TRANSPORT
+                ):
+                    raise GeminiDisconnected(retries + 1) from error
                 raise
             if retries == len(RETRY_DELAYS):
                 last = str(error) if isinstance(error, GeminiHTTPError) else reason
