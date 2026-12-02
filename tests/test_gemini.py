@@ -461,6 +461,58 @@ def test_bad_key_body_from_docs_is_key_invalid():
     assert error.value.message == "API key not valid. Please pass a valid API key."
 
 
+# Code, status and message copied from the "HTTP error codes" table at
+# ai.google.dev/gemini-api/docs/generate-content/api-errors; the docs show no full
+# body for these errors, so the envelope follows the documented error format.
+REGION_BODY = {
+    "error": {
+        "code": 400,
+        "message": "Gemini API free tier is not available in your country."
+        " Please enable billing on your project in Google AI Studio.",
+        "status": "FAILED_PRECONDITION",
+    }
+}
+PREPAY_BODY = {
+    "error": {
+        "code": 402,
+        "message": "Your Prepay credit balance is depleted.",
+        "status": "RESOURCE_EXHAUSTED",
+    }
+}
+
+
+def test_region_body_from_docs_is_failed_precondition():
+    fake = FakeGemini(httpx.Response(400, json=REGION_BODY))
+
+    with pytest.raises(GeminiHTTPError) as error:
+        fake.ask()
+    assert fake.calls == 1
+    assert (error.value.status, error.value.failed_precondition) == (400, True)
+    assert error.value.key_invalid is False
+
+
+def test_prepay_body_from_docs_not_retried():
+    # Same status as 429 (RESOURCE_EXHAUSTED), but 402 is not retryable.
+    fake = FakeGemini(httpx.Response(402, json=PREPAY_BODY))
+
+    with pytest.raises(GeminiHTTPError) as error:
+        fake.ask()
+    assert fake.calls == 1
+    assert fake.sleeps == []
+    assert (error.value.status, error.value.failed_precondition) == (402, False)
+
+
+def test_failed_precondition_503_retried():
+    busy = {"error": {"code": 503, "message": "Busy.", "status": "FAILED_PRECONDITION"}}
+    fake = FakeGemini(
+        httpx.Response(503, json=busy), httpx.Response(200, json=ok_body())
+    )
+
+    assert isinstance(fake.ask(), Reply)
+    assert fake.calls == 2
+    assert fake.sleeps == [1]
+
+
 def test_non_json_error_uses_reason_phrase():
     fake = FakeGemini(httpx.Response(404, text="<html>Not here</html>"))
 

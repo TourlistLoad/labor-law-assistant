@@ -34,8 +34,10 @@ MAX_QUESTION_LENGTH = 2000
 # Longest piece of exception text that goes into an error message.
 MAX_DETAIL_LENGTH = 300
 KEY_HINT = "Kiểm tra GEMINI_API_KEY."
+PAYMENT_REQUIRED_STATUS = 402
+BILLING_HINT = "Kiểm tra thanh toán (billing) và khu vực của tài khoản Gemini."
+# 400 is not here: it gets KEY_HINT only with API_KEY_INVALID.
 HINTS = {
-    400: KEY_HINT,
     401: KEY_HINT,
     403: "Kiểm tra GEMINI_API_KEY, và API đã được bật"
     " hay khu vực có được hỗ trợ không.",
@@ -79,8 +81,11 @@ def _describe(error: Exception, key: str) -> tuple[str, int]:
             return f"Lỗi: {error}", 2
         case GeminiHTTPError():
             detail = f"(HTTP {error.status}): {_snip(error.message, key)}"
-            if error.status == 400 and not error.key_invalid:
-                hint = None
+            # Order from spec 001b, section 7; retryable codes never reach here.
+            if error.status == 400 and error.key_invalid:
+                hint = KEY_HINT
+            elif error.status == PAYMENT_REQUIRED_STATUS or error.failed_precondition:
+                hint = BILLING_HINT
             else:
                 hint = HINTS.get(error.status)
             if hint:
