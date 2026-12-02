@@ -190,6 +190,38 @@ def test_http_error_mapping(capsys, status, key_invalid, code, expected):
     assert run_cli(capsys, QUESTION, ask=ask) == (code, "", expected + "\n")
 
 
+BILLING_HINT = "Kiểm tra thanh toán (billing) và khu vực của tài khoản Gemini."
+
+
+@pytest.mark.parametrize(
+    ("status", "failed_precondition", "key_invalid", "expected_hint"),
+    [
+        (402, False, False, BILLING_HINT),
+        # Ví dụ E: HTTP 400 per lookup P3.
+        (400, True, False, BILLING_HINT),
+        # FAILED_PRECONDITION wins over the 403 and 404 hints, and over 5xx.
+        (403, True, False, BILLING_HINT),
+        (404, True, False, BILLING_HINT),
+        (501, True, False, BILLING_HINT),
+        # API_KEY_INVALID comes first.
+        (400, True, True, KEY_HINT),
+    ],
+)
+def test_billing_mapping(
+    capsys, status, failed_precondition, key_invalid, expected_hint
+):
+    error = GeminiHTTPError(
+        status, "Sai.", key_invalid=key_invalid, failed_precondition=failed_precondition
+    )
+    ask = FakeAsk(error)
+
+    assert run_cli(capsys, QUESTION, ask=ask) == (
+        2,
+        "",
+        f"Lỗi từ Gemini (HTTP {status}): Sai. {expected_hint}\n",
+    )
+
+
 def test_unavailable_exit_3(capsys):
     ask = FakeAsk(GeminiUnavailable("HTTP 503: The model is overloaded."))
 

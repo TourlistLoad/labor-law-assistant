@@ -96,6 +96,7 @@ class GeminiHTTPError(Exception):
         message: str,
         key_invalid: bool,
         retry_after: int | None = None,
+        failed_precondition: bool = False,
     ) -> None:
         super().__init__(f"HTTP {status}: {message}")
         self.status = status
@@ -103,6 +104,8 @@ class GeminiHTTPError(Exception):
         self.key_invalid = key_invalid
         # Seconds the server suggests waiting, rounded up; None if absent or unreadable.
         self.retry_after = retry_after
+        # error.status is FAILED_PRECONDITION: billing or region, any HTTP code.
+        self.failed_precondition = failed_precondition
 
 
 class GeminiUnavailable(Exception):
@@ -212,6 +215,7 @@ def _http_error(response: httpx.Response) -> GeminiHTTPError:
         message=error.get("message") or response.reason_phrase,
         key_invalid=any(d.get("reason") == "API_KEY_INVALID" for d in details),
         retry_after=_retry_after(details, response.headers),
+        failed_precondition=error.get("status") == "FAILED_PRECONDITION",
     )
 
 
