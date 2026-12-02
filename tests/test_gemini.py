@@ -7,13 +7,16 @@ from labor_law_assistant.gemini import (
     MAX_OUTPUT_TOKENS,
     Answer,
     BlockedError,
+    GeminiDisconnected,
     GeminiHTTPError,
+    GeminiNoReply,
     GeminiUnavailable,
     MalformedError,
     Reply,
     TruncatedError,
     ask,
     build_request,
+    make_timeout,
     parse_response,
     retry_reason,
 )
@@ -321,7 +324,7 @@ def test_501_not_retried():
 @pytest.mark.parametrize(
     ("exception", "reason"),
     [
-        (httpx.ReadTimeout("timed out"), "hết thời gian chờ 30s"),
+        (httpx.ConnectTimeout("timed out"), "hết thời gian kết nối 10s"),
         (httpx.ConnectError("connection refused"), "lỗi kết nối"),
     ],
 )
@@ -339,6 +342,112 @@ def test_transport_error_last_is_reason():
     with pytest.raises(GeminiUnavailable) as error:
         fake.ask()
     assert error.value.last == "lỗi kết nối"
+
+
+def test_make_timeout():
+    timeout = make_timeout()
+
+    assert (timeout.connect, timeout.read, timeout.write, timeout.pool) == (
+        10,
+        60,
+        10,
+        10,
+    )
+
+
+@pytest.mark.parametrize(
+    ("exception", "reason"),
+    [
+        (httpx.ConnectError("refused"), "lỗi kết nối"),
+        (httpx.ConnectTimeout("timed out"), "hết thời gian kết nối 10s"),
+        (httpx.WriteError("broken pipe"), "lỗi kết nối"),
+        (httpx.WriteTimeout("timed out"), "hết thời gian kết nối 10s"),
+        (httpx.PoolTimeout("timed out"), "hết thời gian kết nối 10s"),
+        (httpx.ProxyError("bad proxy"), "lỗi kết nối"),
+    ],
+)
+def test_retryable_transport_gives_up(exception, reason):
+    fake = FakeGemini(*[exception for _ in range(4)])
+
+    with pytest.raises(GeminiUnavailable) as error:
+        fake.ask()
+    assert fake.calls == 4
+    assert fake.sleeps == [1, 2, 4]
+    assert fake.logs == [
+        f"Đang thử lại (1/3) sau 1s: {reason}",
+        f"Đang thử lại (2/3) sau 2s: {reason}",
+        f"Đang thử lại (3/3) sau 4s: {reason}",
+    ]
+    assert error.value.last == reason
+
+
+def test_read_timeout_not_retried():
+    fake = FakeGemini(httpx.ReadTimeout("timed out"))
+
+    with pytest.raises(GeminiNoReply) as error:
+        fake.ask()
+    assert error.value.attempts == 1
+    assert fake.calls == 1
+    assert (fake.sleeps, fake.logs) == ([], [])
+
+
+def test_read_timeout_after_retries():
+    fake = FakeGemini(
+        error_response(503), error_response(503), httpx.ReadTimeout("timed out")
+    )
+
+    with pytest.raises(GeminiNoReply) as error:
+        fake.ask()
+    assert error.value.attempts == 3
+    assert fake.calls == 3
+    assert fake.sleeps == [1, 2]
+    assert len(fake.logs) == 2
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        httpx.ReadError("reset by peer"),
+        httpx.RemoteProtocolError("server disconnected"),
+        httpx.CloseError("close failed"),
+        # Any other transport error defaults to this group.
+        httpx.TransportError("unknown"),
+    ],
+)
+def test_disconnect_not_retried(exception):
+    fake = FakeGemini(exception)
+
+    with pytest.raises(GeminiDisconnected) as error:
+        fake.ask()
+    assert error.value.attempts == 1
+    assert fake.calls == 1
+    assert (fake.sleeps, fake.logs) == ([], [])
+
+
+def test_503_then_read_error():
+    fake = FakeGemini(error_response(503), httpx.ReadError("reset by peer"))
+
+    with pytest.raises(GeminiDisconnected) as error:
+        fake.ask()
+    assert error.value.attempts == 2
+    assert fake.calls == 2
+    assert fake.sleeps == [1]
+
+
+@pytest.mark.parametrize(
+    "exception",
+    [
+        httpx.UnsupportedProtocol("missing an 'http://' or 'https://' protocol"),
+        httpx.LocalProtocolError("illegal header"),
+    ],
+)
+def test_local_bug_not_retried(exception):
+    fake = FakeGemini(exception)
+
+    with pytest.raises(type(exception)):
+        fake.ask()
+    assert fake.calls == 1
+    assert (fake.sleeps, fake.logs) == ([], [])
 
 
 def test_bad_key_body_from_docs_is_key_invalid():

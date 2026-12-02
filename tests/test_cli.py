@@ -2,6 +2,7 @@ import json
 import unicodedata
 from dataclasses import asdict
 
+import httpx
 import pytest
 
 from labor_law_assistant.cli import main
@@ -9,7 +10,9 @@ from labor_law_assistant.gemini import (
     DEFAULT_MODEL,
     Answer,
     BlockedError,
+    GeminiDisconnected,
     GeminiHTTPError,
+    GeminiNoReply,
     GeminiUnavailable,
     MalformedError,
     Reply,
@@ -194,6 +197,51 @@ def test_unavailable_exit_3(capsys):
         "",
         "Lỗi: Gemini không phản hồi sau 4 lần thử"
         " (HTTP 503: The model is overloaded.)\n",
+    )
+
+
+@pytest.mark.parametrize("last", ["lỗi kết nối", "hết thời gian kết nối 10s"])
+def test_unavailable_transport_last(capsys, last):
+    ask = FakeAsk(GeminiUnavailable(last))
+
+    assert run_cli(capsys, QUESTION, ask=ask) == (
+        3,
+        "",
+        f"Lỗi: Gemini không phản hồi sau 4 lần thử ({last})\n",
+    )
+
+
+@pytest.mark.parametrize("attempts", [1, 3])
+def test_no_reply_message(capsys, attempts):
+    ask = FakeAsk(GeminiNoReply(attempts))
+
+    assert run_cli(capsys, QUESTION, ask=ask) == (
+        3,
+        "",
+        f"Lỗi: Gemini không gửi gì trong 60s (đã thử {attempts} lần)."
+        " Không thử lại để tránh chờ lâu và bị tính phí lại.\n",
+    )
+
+
+@pytest.mark.parametrize("attempts", [1, 2])
+def test_disconnected_message(capsys, attempts):
+    ask = FakeAsk(GeminiDisconnected(attempts))
+
+    assert run_cli(capsys, QUESTION, ask=ask) == (
+        3,
+        "",
+        "Lỗi: mất kết nối với Gemini khi đang chờ trả lời"
+        f" (sau {attempts} lần thử). Không thử lại để tránh bị tính phí nhiều lần.\n",
+    )
+
+
+def test_local_bug_exit_1(capsys):
+    ask = FakeAsk(httpx.UnsupportedProtocol("missing protocol"))
+
+    assert run_cli(capsys, QUESTION, ask=ask) == (
+        1,
+        "",
+        "Lỗi không mong đợi: UnsupportedProtocol: missing protocol\n",
     )
 
 

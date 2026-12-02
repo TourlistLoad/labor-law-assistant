@@ -14,14 +14,17 @@ import httpx
 
 from labor_law_assistant.gemini import (
     DEFAULT_MODEL,
+    READ_TIMEOUT_SECONDS,
     RETRY_DELAYS,
-    TIMEOUT_SECONDS,
     BlockedError,
+    GeminiDisconnected,
     GeminiHTTPError,
+    GeminiNoReply,
     GeminiUnavailable,
     MalformedError,
     Reply,
     TruncatedError,
+    make_timeout,
 )
 from labor_law_assistant.gemini import ask as gemini_ask
 
@@ -84,6 +87,20 @@ def _describe(error: Exception, key: str) -> tuple[str, int]:
             attempts = len(RETRY_DELAYS) + 1
             last = _snip(error.last, key)
             return f"Lỗi: Gemini không phản hồi sau {attempts} lần thử ({last})", 3
+        case GeminiNoReply():
+            return (
+                f"Lỗi: Gemini không gửi gì trong {READ_TIMEOUT_SECONDS}s"
+                f" (đã thử {error.attempts} lần)."
+                " Không thử lại để tránh chờ lâu và bị tính phí lại.",
+                3,
+            )
+        case GeminiDisconnected():
+            return (
+                "Lỗi: mất kết nối với Gemini khi đang chờ trả lời"
+                f" (sau {error.attempts} lần thử)."
+                " Không thử lại để tránh bị tính phí nhiều lần.",
+                3,
+            )
         case BlockedError():
             return "Lỗi: phản hồi bị chặn" + _in_parens(error.reason), 4
         case TruncatedError():
@@ -159,7 +176,7 @@ def run() -> None:
     """Console script `lla`: the only place that builds a real HTTP client."""
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8")
-    with httpx.Client(timeout=TIMEOUT_SECONDS) as client:
+    with httpx.Client(timeout=make_timeout()) as client:
         ask = functools.partial(gemini_ask, send=client.send, sleep=time.sleep)
         code = main(sys.argv[1:], env=os.environ, ask=ask)
     sys.exit(code)
