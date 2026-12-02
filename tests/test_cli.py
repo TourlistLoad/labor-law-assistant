@@ -13,6 +13,7 @@ from labor_law_assistant.gemini import (
     GeminiDisconnected,
     GeminiHTTPError,
     GeminiNoReply,
+    GeminiRetryTooLong,
     GeminiUnavailable,
     MalformedError,
     Reply,
@@ -197,6 +198,33 @@ def test_unavailable_exit_3(capsys):
         "",
         "Lỗi: Gemini không phản hồi sau 4 lần thử"
         " (HTTP 503: The model is overloaded.)\n",
+    )
+
+
+RATE_LIMIT_HINT = (
+    "Nếu lỗi kéo dài, kiểm tra hạn mức và thanh toán của tài khoản Gemini."
+)
+
+
+def test_unavailable_rate_limit_hint(capsys):
+    ask = FakeAsk(GeminiUnavailable("HTTP 429: Quota exceeded.", rate_limited=True))
+
+    assert run_cli(capsys, QUESTION, ask=ask) == (
+        3,
+        "",
+        "Lỗi: Gemini không phản hồi sau 4 lần thử (HTTP 429: Quota exceeded.)"
+        f" {RATE_LIMIT_HINT}\n",
+    )
+
+
+def test_retry_too_long_message(capsys):
+    ask = FakeAsk(GeminiRetryTooLong("Quota exceeded.", 45))
+
+    assert run_cli(capsys, QUESTION, ask=ask) == (
+        3,
+        "",
+        "Lỗi từ Gemini (HTTP 429): Quota exceeded. Gemini đề nghị chờ 45s;"
+        f" hãy thử lại sau. {RATE_LIMIT_HINT}\n",
     )
 
 

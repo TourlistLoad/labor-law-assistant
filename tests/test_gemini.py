@@ -10,6 +10,7 @@ from labor_law_assistant.gemini import (
     GeminiDisconnected,
     GeminiHTTPError,
     GeminiNoReply,
+    GeminiRetryTooLong,
     GeminiUnavailable,
     MalformedError,
     Reply,
@@ -486,3 +487,141 @@ def test_parse_errors_not_retried():
         fake.ask()
     assert fake.calls == 1
     assert (fake.sleeps, fake.logs) == ([], [])
+
+
+HTTP_DATE = "Wed, 21 Oct 2026 07:28:00 GMT"
+# Unreadable as either source; retryDelay gets an "s" suffix so only the value is bad.
+UNREADABLE = ["-1", "0", "NaN", "inf", "abc"]
+
+
+def rate_limit_response(retry_delay=None, retry_after=None):
+    details = []
+    if retry_delay is not None:
+        details.append(
+            {
+                "@type": "type.googleapis.com/google.rpc.RetryInfo",
+                "retryDelay": retry_delay,
+            }
+        )
+    body = {
+        "error": {
+            "code": 429,
+            "message": "Quota exceeded.",
+            "status": "RESOURCE_EXHAUSTED",
+            "details": details,
+        }
+    }
+    headers = {} if retry_after is None else {"Retry-After": retry_after}
+    return httpx.Response(429, json=body, headers=headers)
+
+
+def ok_response():
+    return httpx.Response(200, json=ok_body())
+
+
+@pytest.mark.parametrize(
+    ("suggestion", "seconds"),
+    [
+        ({"retry_delay": "6.2s"}, 7),
+        ({"retry_delay": "0.3s"}, 1),
+        ({"retry_delay": "30s"}, 30),
+        ({"retry_after": "5"}, 5),
+    ],
+)
+def test_429_waits_suggested_seconds(suggestion, seconds):
+    fake = FakeGemini(rate_limit_response(**suggestion), ok_response())
+
+    fake.ask()
+    assert fake.sleeps == [seconds]
+    assert fake.logs == [f"Đang thử lại (1/3) sau {seconds}s: HTTP 429"]
+
+
+@pytest.mark.parametrize(("retry_delay", "seconds"), [("45s", 45), ("30.2s", 31)])
+def test_429_wait_too_long(retry_delay, seconds):
+    fake = FakeGemini(rate_limit_response(retry_delay=retry_delay))
+
+    with pytest.raises(GeminiRetryTooLong) as error:
+        fake.ask()
+    assert (error.value.seconds, error.value.message) == (seconds, "Quota exceeded.")
+    assert fake.calls == 1
+    assert (fake.sleeps, fake.logs) == ([], [])
+
+
+def test_429_too_long_on_last_attempt():
+    fake = FakeGemini(
+        *[error_response(503) for _ in range(3)], rate_limit_response(retry_delay="45s")
+    )
+
+    with pytest.raises(GeminiRetryTooLong):
+        fake.ask()
+    assert fake.calls == 4
+    assert fake.sleeps == [1, 2, 4]
+
+
+@pytest.mark.parametrize(
+    "suggestion",
+    [{"retry_delay": value + "s"} for value in UNREADABLE]
+    + [{"retry_delay": HTTP_DATE}, {"retry_delay": "6.2"}]
+    + [{"retry_after": value} for value in [*UNREADABLE, HTTP_DATE]],
+    ids=str,
+)
+def test_unreadable_wait_uses_slot(suggestion):
+    # Second wait: the slot is 2s, so a value clamped to 1s would show up.
+    fake = FakeGemini(
+        error_response(503), rate_limit_response(**suggestion), ok_response()
+    )
+
+    fake.ask()
+    assert fake.sleeps == [1, 2]
+
+
+def test_bad_retry_delay_falls_back_to_retry_after():
+    fake = FakeGemini(
+        rate_limit_response(retry_delay="abc", retry_after="5"), ok_response()
+    )
+
+    fake.ask()
+    assert fake.sleeps == [5]
+
+
+def test_retry_delay_wins_over_retry_after():
+    fake = FakeGemini(
+        rate_limit_response(retry_delay="3s", retry_after="5"), ok_response()
+    )
+
+    fake.ask()
+    assert fake.sleeps == [3]
+
+
+def test_503_then_429_without_suggestion():
+    fake = FakeGemini(error_response(503), rate_limit_response(), ok_response())
+
+    fake.ask()
+    assert fake.sleeps == [1, 2]
+
+
+@pytest.mark.parametrize("status", [503, 408])
+def test_retry_after_ignored_for_non_429(status):
+    response = httpx.Response(
+        status,
+        json={"error": {"code": status, "message": "Busy."}},
+        headers={"Retry-After": "60"},
+    )
+    fake = FakeGemini(*[response for _ in range(4)])
+
+    with pytest.raises(GeminiUnavailable):
+        fake.ask()
+    assert fake.calls == 4
+    assert fake.sleeps == [1, 2, 4]
+
+
+@pytest.mark.parametrize(
+    ("last", "rate_limited"),
+    [(rate_limit_response(), True), (error_response(503), False)],
+)
+def test_unavailable_marks_rate_limit(last, rate_limited):
+    fake = FakeGemini(*[rate_limit_response() for _ in range(3)], last)
+
+    with pytest.raises(GeminiUnavailable) as error:
+        fake.ask()
+    assert error.value.rate_limited is rate_limited
