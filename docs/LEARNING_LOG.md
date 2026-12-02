@@ -85,3 +85,16 @@ Khác nhau giữa 3 lần (đây là chỗ eval cần bắt):
 - Câu hỏi cần > 30s → 4 request, ~2 phút chờ, có thể bị tính tiền 4 lần.
 - `uv run` không tự nạp .env; biến đã export trong shell thắng giá trị trong .env.
 - total_tokens ≈ 2 × (input + output) vì có thinking (~1000 token).
+## Chạy thật 001b PR1 (02/12)
+- 02/12 15:40: gemini-3.6-flash timeout 30s ở 4/4 lần thử (2m09s, exit 3); endpoint models trả 200 trong 0.26s
+  → mạng/key ổn, model chậm phía Google. Đổi model mặc định không đủ; cách xử lý timeout (001b PR2) mới là chính.
+## Chạy thật 001b PR2 (02/12)
+- 02/12 16:10–16:17 (model mặc định, sau PR2): 60.5s timeout (exit 3, ví dụ B thật) / 57.6s / 19.9s.
+  Read 60s đang cắt ~1/3 lần chạy hôm nay. Thinking 554 tok ↔ 19.9s, 982 tok ↔ 57.6s.
+  → Đề xuất 001c: timeout / thinking / streaming, cần thêm số liệu.
+- 02/12 16:08 (GEMINI_MODEL=3.6 trong .env, sau PR2): 46.7s, 1 lần thử, exit 0. Code cũ (30s + retry) sẽ thất bại.
+## Bài học spec 001b (4 PR: #10–#13)
+- Squash merge làm nhánh cũ lệch lịch sử → luôn tạo nhánh từ origin/main, kiểm `git log -1`; không commit thẳng lên main local.
+- Test so với chính hằng số thì luôn xanh (test_model_from_env) → test dùng số literal.
+- Tra tài liệu (P3) sửa giả định: 402 đi kèm RESOURCE_EXHAUSTED, không phải FAILED_PRECONDITION → nhận 402 theo mã HTTP.
+- Retry chỉ khi request chưa tới server hoặc server bảo thử lại; lỗi lạ mặc định không retry (an toàn về phí).
