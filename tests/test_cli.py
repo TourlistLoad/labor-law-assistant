@@ -105,7 +105,8 @@ def test_missing_key(capsys, env):
 
 @pytest.mark.parametrize(
     ("value", "expected"),
-    [(None, DEFAULT_MODEL), ("", DEFAULT_MODEL), ("  ", DEFAULT_MODEL)]
+    # A literal, not DEFAULT_MODEL: comparing with the constant passes for any default.
+    [(None, "gemini-3.6-flash"), ("", "gemini-3.6-flash"), ("  ", "gemini-3.6-flash")]
     + [("gemini-other", "gemini-other")],
 )
 def test_model_from_env(capsys, value, expected):

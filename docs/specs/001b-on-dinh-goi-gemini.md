@@ -254,3 +254,32 @@ khi code.
 
 ## Đề xuất
 (Claude Code ghi vào đây, không tự làm)
+
+### Kết quả tra cứu (2026-12-02)
+Tra qua Context7. Lần thử đầu Context7 lỗi kết nối TLS nên đã đọc thêm trực tiếp
+aistudio.google.com/docs (ai.google.dev chuyển hướng sang đó); hai đường cho kết quả khớp nhau.
+
+1. **P1**: `gemini-3.6-flash` là model **Stable**, GA ngày 21/07/2026, bảng deprecations ghi
+   "No shutdown date announced". Không ngừng trong 3 tháng tới, nên làm tiếp. `gemini-3.8-flash`
+   cũng Stable, chưa có ngày ngừng.
+   Nguồn: Context7 `/websites/ai_google_dev_gemini-api`:
+   ai.google.dev/gemini-api/docs/deprecations, ai.google.dev/gemini-api/docs/models/gemini-3.6-flash,
+   ai.google.dev/gemini-api/docs/changelog (mục 21/07/2026).
+2. **P2**: Tài liệu Gemini **không nói** 429 báo thời gian chờ ở đâu: không nhắc `Retry-After`,
+   `RetryInfo` hay `retryDelay`, chỉ khuyên exponential backoff. AIP-193 chỉ định nghĩa
+   `error.details` là danh sách phần tử có `@type`. Log Buổi 3 không lưu body của 429.
+   Hiện thực theo D9 và các ca test của spec: `retryDelay` đọc ở phần tử `details` có
+   `@type` = `type.googleapis.com/google.rpc.RetryInfo`, dạng chuỗi `"<số>s"`; `Retry-After`
+   đọc là số giây. **Chưa xác nhận bằng 429 thật**: lần sau gặp 429, chủ repo dán body và
+   header vào PR để đối chiếu.
+   Nguồn: Context7 `/websites/ai_google_dev_gemini-api`: ai.google.dev/gemini-api/docs/troubleshooting
+   (mục Retry strategy), ai.google.dev/gemini-api/docs/generate-content/api-errors,
+   ai.google.dev/gemini-api/docs/rate-limits; Context7 `/aip-dev/google.aip.dev`: AIP-193.
+3. **P3**: Bảng lỗi chính thức ghi `400 FAILED_PRECONDITION`: "Gemini API free tier is not
+   available in your country. Please enable billing on your project in Google AI Studio."
+   Ví dụ E dùng **HTTP 400**. Thêm: 402 có thật ("Your Prepay credit balance is depleted") và
+   đi kèm `status` = `RESOURCE_EXHAUSTED`, không phải `FAILED_PRECONDITION`; vì vậy 402 phải
+   nhận theo mã HTTP, đúng như bước 3 mục 7.
+   Nguồn: Context7 `/websites/ai_google_dev_gemini-api`:
+   ai.google.dev/gemini-api/docs/generate-content/api-errors (bảng HTTP error codes),
+   ai.google.dev/gemini-api/docs/api-errors, ai.google.dev/gemini-api/docs/billing (mục Prepay).

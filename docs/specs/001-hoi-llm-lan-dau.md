@@ -1,4 +1,5 @@
 # 001: Hỏi LLM lần đầu
+> Một số mục đã được thay bởi [001b](001b-on-dinh-goi-gemini.md): model mặc định; timeout, retry timeout và lỗi kết nối; chờ 429; 402/`FAILED_PRECONDITION`; Đề xuất 1, 4 và một phần 3.
 
 ## Vì sao cần
 Người lao động hoặc nhân viên nhân sự cần hỏi nhanh một câu về luật lao động Việt Nam
