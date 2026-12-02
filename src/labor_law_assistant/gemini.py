@@ -1,5 +1,6 @@
 """Gemini adapter: the only module that knows httpx and the REST format."""
 
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -25,6 +26,10 @@ READ_TIMEOUT_SECONDS = 60
 # One delay per retry: 3 retries, 4 attempts in total.
 RETRY_DELAYS = (1, 2, 4)
 RETRYABLE_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+RATE_LIMIT_STATUS = 429
+# A longer suggested wait stops the command instead of keeping it waiting.
+MAX_RETRY_AFTER_SECONDS = 30
+RETRY_INFO_TYPE = "type.googleapis.com/google.rpc.RetryInfo"
 # The request has not reached Gemini, or was not fully sent: nothing was billed.
 RETRYABLE_TRANSPORT = (
     httpx.ConnectError,
@@ -85,17 +90,36 @@ class MalformedError(Exception):
 
 
 class GeminiHTTPError(Exception):
-    def __init__(self, status: int, message: str, key_invalid: bool) -> None:
+    def __init__(
+        self,
+        status: int,
+        message: str,
+        key_invalid: bool,
+        retry_after: int | None = None,
+    ) -> None:
         super().__init__(f"HTTP {status}: {message}")
         self.status = status
         self.message = message
         self.key_invalid = key_invalid
+        # Seconds the server suggests waiting, rounded up; None if absent or unreadable.
+        self.retry_after = retry_after
 
 
 class GeminiUnavailable(Exception):
-    def __init__(self, last: str) -> None:
+    def __init__(self, last: str, rate_limited: bool = False) -> None:
         super().__init__(last)
         self.last = last
+        # The last attempt failed with 429.
+        self.rate_limited = rate_limited
+
+
+class GeminiRetryTooLong(Exception):
+    """429 whose suggested wait is above MAX_RETRY_AFTER_SECONDS."""
+
+    def __init__(self, message: str, seconds: int) -> None:
+        super().__init__(message)
+        self.message = message
+        self.seconds = seconds
 
 
 class GeminiNoReply(Exception):
@@ -187,7 +211,34 @@ def _http_error(response: httpx.Response) -> GeminiHTTPError:
         status=response.status_code,
         message=error.get("message") or response.reason_phrase,
         key_invalid=any(d.get("reason") == "API_KEY_INVALID" for d in details),
+        retry_after=_retry_after(details, response.headers),
     )
+
+
+def _seconds(text: object) -> int | None:
+    """Whole seconds rounded up, or None unless text is a finite positive number."""
+    if not isinstance(text, str):
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return math.ceil(value)
+
+
+def _retry_after(details: list[Any], headers: httpx.Headers) -> int | None:
+    """First readable suggestion: retryDelay ("6.2s"), then Retry-After."""
+    for detail in details:
+        if detail.get("@type") != RETRY_INFO_TYPE:
+            continue
+        delay = detail.get("retryDelay")
+        if isinstance(delay, str) and delay.endswith("s"):
+            seconds = _seconds(delay.removesuffix("s"))
+            if seconds is not None:
+                return seconds
+    return _seconds(headers.get("Retry-After"))
 
 
 def retry_reason(error: Exception) -> str | None:
@@ -228,10 +279,20 @@ def ask(
                 ):
                     raise GeminiDisconnected(retries + 1) from error
                 raise
+            # Only 429 uses the server's suggestion; 408 and 5xx keep RETRY_DELAYS.
+            rate_limited = False
+            retry_after = None
+            if isinstance(error, GeminiHTTPError) and error.status == RATE_LIMIT_STATUS:
+                rate_limited = True
+                retry_after = error.retry_after
+                # Checked before running out of attempts.
+                if retry_after is not None and retry_after > MAX_RETRY_AFTER_SECONDS:
+                    raise GeminiRetryTooLong(error.message, retry_after) from error
             if retries == len(RETRY_DELAYS):
                 last = str(error) if isinstance(error, GeminiHTTPError) else reason
-                raise GeminiUnavailable(last) from error
-            delay = RETRY_DELAYS[retries]
+                raise GeminiUnavailable(last, rate_limited=rate_limited) from error
+            # Values <= 0 were already rejected, so `or` is safe.
+            delay = retry_after or RETRY_DELAYS[retries]
             retries += 1
             log(f"Đang thử lại ({retries}/{len(RETRY_DELAYS)}) sau {delay}s: {reason}")
             sleep(delay)

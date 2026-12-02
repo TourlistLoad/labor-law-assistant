@@ -14,12 +14,14 @@ import httpx
 
 from labor_law_assistant.gemini import (
     DEFAULT_MODEL,
+    RATE_LIMIT_STATUS,
     READ_TIMEOUT_SECONDS,
     RETRY_DELAYS,
     BlockedError,
     GeminiDisconnected,
     GeminiHTTPError,
     GeminiNoReply,
+    GeminiRetryTooLong,
     GeminiUnavailable,
     MalformedError,
     Reply,
@@ -39,6 +41,9 @@ HINTS = {
     " hay khu vực có được hỗ trợ không.",
     404: "Kiểm tra GEMINI_MODEL.",
 }
+RATE_LIMIT_HINT = (
+    "Nếu lỗi kéo dài, kiểm tra hạn mức và thanh toán của tài khoản Gemini."
+)
 
 
 class InputError(Exception):
@@ -86,7 +91,18 @@ def _describe(error: Exception, key: str) -> tuple[str, int]:
         case GeminiUnavailable():
             attempts = len(RETRY_DELAYS) + 1
             last = _snip(error.last, key)
-            return f"Lỗi: Gemini không phản hồi sau {attempts} lần thử ({last})", 3
+            message = f"Lỗi: Gemini không phản hồi sau {attempts} lần thử ({last})"
+            if error.rate_limited:
+                message += f" {RATE_LIMIT_HINT}"
+            return message, 3
+        case GeminiRetryTooLong():
+            return (
+                f"Lỗi từ Gemini (HTTP {RATE_LIMIT_STATUS}):"
+                f" {_snip(error.message, key)}"
+                f" Gemini đề nghị chờ {error.seconds}s; hãy thử lại sau."
+                f" {RATE_LIMIT_HINT}",
+                3,
+            )
         case GeminiNoReply():
             return (
                 f"Lỗi: Gemini không gửi gì trong {READ_TIMEOUT_SECONDS}s"
