@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
 from labor_law_assistant.prompts import SYSTEM_INSTRUCTION
 
-DEFAULT_MODEL = "gemini-3.8-flash"
+DEFAULT_MODEL = "gemini-3.6-flash"
 # Thought tokens count toward this limit, so it leaves room for thinking.
 MAX_OUTPUT_TOKENS = 8192
 API_URL = (
