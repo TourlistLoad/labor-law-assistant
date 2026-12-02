@@ -78,3 +78,10 @@ Khác nhau giữa 3 lần (đây là chỗ eval cần bắt):
   và chuỗi key không bị in ra.
 - Khi thất bại, stdout để trống, nên lệnh pipe `| python3 -m json.tool` báo `Expecting value`; đây là hành vi đúng.
   Chữ Việt bị escape thành `\u...` là do `json.tool` mặc định dùng `ensure_ascii`; bản thân `lla` không escape.
+## Buổi 3 · Chạy thật spec 001 (27/11)
+- gemini-3.8-flash: 503/timeout 6/6 lần (15:00–16:12). gemini-3.6-flash: thành công 4/4, 8–23s.
+- 429 do chính mình gây ra: chạy dồn dập, mỗi lệnh retry 4 lần.
+- Model bịa "bán buôn/bán lẻ điện năng" nhưng vẫn ghi confidence: high → cần RAG.
+- Câu hỏi cần > 30s → 4 request, ~2 phút chờ, có thể bị tính tiền 4 lần.
+- `uv run` không tự nạp .env; biến đã export trong shell thắng giá trị trong .env.
+- total_tokens ≈ 2 × (input + output) vì có thinking (~1000 token).
