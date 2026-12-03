@@ -59,7 +59,7 @@ def _mask(text: str, key: str) -> str:
 
 def _snip(text: str, key: str) -> str:
     # Mask first: clipping first could cut the key in half and leak its front part.
-    return _mask(text, key)[:MAX_DETAIL_LENGTH]
+    return _mask(text[:MAX_DETAIL_LENGTH], key)
 
 
 def _in_parens(value: str | None) -> str:
