@@ -17,6 +17,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   kiểm tra của mentor trước khi merge.
 - Không đọc, in ra hay commit `.env`. Không thêm dependency mới khi chưa hỏi.
 - Spec mới copy từ docs/specs/TEMPLATE.md, đặt tên docs/specs/NNN-ten-ngan.md.
+- Khi review PR: đối chiếu spec trong mô tả PR và docs/REVIEW_CHECKLIST.md; ưu tiên lỗi phá tiêu chí spec,
+  lộ secret, và mọi thay đổi ảnh hưởng chi phí/độ trễ gọi LLM (token, timeout, retry, model); không nêu ý văn phong.
 
 ## Commands
 

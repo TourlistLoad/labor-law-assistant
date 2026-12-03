@@ -11,7 +11,9 @@ from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 from labor_law_assistant.prompts import SYSTEM_INSTRUCTION
 
 DEFAULT_MODEL = "gemini-3.6-flash"
-# Thought tokens count toward this limit, so it leaves room for thinking.
+# Thought tokens count toward this limit. Measured 27/11 and 02/12: ~550-1050 thinking
+# + ~400 answer tokens, so 8192 gives ~8x headroom. Raising it raises the worst-case cost
+# per call and the time to first byte (non-streaming call, read timeout 60s).
 MAX_OUTPUT_TOKENS = 8192
 API_URL = (
     "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
