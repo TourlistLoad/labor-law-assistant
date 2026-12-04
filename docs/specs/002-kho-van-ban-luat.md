@@ -353,3 +353,7 @@ Mỗi PR dưới 300 dòng diff, một mục đích. ADR 002 đã được chố
   trong trích dẫn hiện chưa được định nghĩa. Dữ liệu hiện tại không có ca này (phản biện C8).
 - Rủi ro: nếu trong một trích dẫn có cặp `“…”` lồng nhau, thì `”` bên trong sẽ đóng trích dẫn
   sớm. Dữ liệu hiện tại không có ca này.
+- Câu "bảng đầu tiên nằm sau `Điều 55.` và trước `Điều 56.`" (Chia PR, mục (a)) nên viết rõ:
+  bảng đầu tiên xuất hiện **sau** đoạn `Điều 55.` nằm trước `Điều 56.`. ND 145 còn 1 bảng ở
+  phần mở đầu, nên bảng đầu tiên của cả file không nằm trong Điều 55. Test PR (a) kiểm theo
+  cách hiểu này.
