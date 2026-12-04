@@ -7,6 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Việc đụng từ 2 file trở lên: lập kế hoạch và chờ duyệt trước khi sửa.
 - Mỗi thay đổi đi theo 1 spec trong docs/specs/. Không làm ngoài phạm vi spec;
   thấy việc đáng làm thêm thì ghi vào mục "Đề xuất" cuối spec, không tự làm.
+- Việc hạ tầng/quy trình không đổi hành vi của lla (CI, workflow, tài liệu) không cần spec;
+  mô tả PR ghi lý do.
 - Pull request nhỏ: dưới 300 dòng diff, 1 mục đích.
 - Mọi thay đổi logic phải có test. Chạy `uv run pytest -q` trước khi báo xong
   và dán kết quả thật.
