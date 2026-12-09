@@ -5,9 +5,10 @@ Works on list[Block] only: never imports a docx or XML library.
 
 import re
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass, field
 
-from labor_law_assistant.blocks import Block, TextBlock
+from labor_law_assistant.blocks import Block, TableBlock, TextBlock
 
 ROMAN = "[IVXLCDM]+"
 # \b stops "Chương trình": the roman numeral must end the word.
@@ -40,6 +41,8 @@ class Split:
     chapters: int
     # Whole stderr lines, "Lỗi: <id>: ...".
     errors: list[str]
+    # Whole stderr lines, "Cảnh báo: <id>: ...".
+    warnings: list[str]
 
 
 def normalize(text: str) -> str:
@@ -98,21 +101,42 @@ class _Splitter:
         # Where the open quote started, None when no quote is open.
         self.quote_at: str | None = None
         self.errors: list[str] = []
+        self.warnings: list[str] = []
+        # Paragraphs and tables of the preamble or appendix being skipped.
+        self.paragraphs = 0
+        self.tables = 0
+        self.seen: Counter[str] = Counter()
+        # Indexes of "Chương … xuất hiện lần …" lines still waiting for the next Điều.
+        self.before_article: list[int] = []
 
     def feed(self, block: Block) -> None:
-        # Tables and images never go into text.
-        if not isinstance(block, TextBlock) or self.phase == "appendix":
+        # Tables and images never go into text; images outside the body are not counted.
+        if not isinstance(block, TextBlock):
+            if self.phase == "body":
+                kind = "bảng" if isinstance(block, TableBlock) else "hình"
+                self.warn(f"{self.where()}: bỏ qua 1 {kind} (chưa hỗ trợ)")
+            elif isinstance(block, TableBlock):
+                self.tables += 1
             return
         text = normalize(block.text)
         if self.phase == "preamble":
             if _heading(CHAPTER, text) is None:
+                self.paragraphs += 1
                 return
+            self.skipped("phần mở đầu")
             self.phase = "body"
-        elif APPENDIX.fullmatch(text):
-            self.end_body()
-            self.phase = "appendix"
+        elif self.phase == "appendix" or APPENDIX.fullmatch(text):
+            if self.phase == "body":
+                self.end_body()
+                self.phase = "appendix"
+            self.paragraphs += 1
             return
+        self.read(text)
+        if block.numbered:
+            self.warn(f"{self.where()}: đoạn có số tự động, số không được giữ")
 
+    def read(self, text: str) -> None:
+        """One body paragraph: a heading, or content of the current unit."""
         if self.quote_at is not None:
             self.article.lines().append(text)
             if CLOSE_QUOTE in text:
@@ -130,6 +154,11 @@ class _Splitter:
             self.chapters += 1
             self.chapter, self.section = heading[0], None
             self.expect_name = not heading[1]
+            self.seen[self.chapter] += 1
+            if (count := self.seen[self.chapter]) > 1:
+                self.warn(f"Chương {self.chapter} xuất hiện lần {count}")
+                # Written now to keep the order; "(trước Điều N)" is added later.
+                self.before_article.append(len(self.warnings) - 1)
         elif heading := _heading(SECTION, text):
             self.close_article()
             self.section = heading[0]
@@ -142,6 +171,9 @@ class _Splitter:
                 self.error(gap)
             self.last_article = number
             self.article = _Article(number, match[2].strip(), self.chapter)
+            for index in self.before_article:
+                self.warnings[index] += f" (trước Điều {number})"
+            self.before_article.clear()
         elif self.article is not None:
             if match := CLAUSE.match(text):
                 clauses = self.article.clauses
@@ -167,6 +199,16 @@ class _Splitter:
 
     def error(self, message: str) -> None:
         self.errors.append(f"Lỗi: {self.document}: {message}")
+
+    def warn(self, message: str) -> None:
+        self.warnings.append(f"Cảnh báo: {self.document}: {message}")
+
+    def skipped(self, part: str) -> None:
+        """Warn about the preamble or appendix if it had anything, then reset."""
+        if self.paragraphs or self.tables:
+            counts = f"{self.paragraphs} đoạn, {self.tables} bảng"
+            self.warn(f"bỏ qua {part}: {counts}")
+        self.paragraphs = self.tables = 0
 
     def close_article(self) -> None:
         article, self.article = self.article, None
@@ -202,4 +244,6 @@ def split(blocks: list[Block], *, document: str, name: str) -> Split:
         splitter.feed(block)
     if splitter.phase == "body":
         splitter.end_body()
-    return Split(splitter.units, splitter.chapters, splitter.errors)
+    elif splitter.phase == "appendix":
+        splitter.skipped("phụ lục")
+    return Split(splitter.units, splitter.chapters, splitter.errors, splitter.warnings)

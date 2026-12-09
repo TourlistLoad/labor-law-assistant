@@ -235,9 +235,9 @@ def test_article_with_only_a_table_has_no_content():
         TextBlock("Điều 2. Tên"),
         TextBlock("Hai."),
     ]
-    assert split(items, document="doc", name=NAME).errors == [
-        "Lỗi: doc: Điều 1 không có nội dung"
-    ]
+    result = split(items, document="doc", name=NAME)
+    assert result.errors == ["Lỗi: doc: Điều 1 không có nội dung"]
+    assert result.warnings == ["Cảnh báo: doc: Điều 1: bỏ qua 1 bảng (chưa hỗ trợ)"]
 
 
 def test_empty_article_reported_before_the_gap_after_it():
@@ -303,6 +303,112 @@ def test_open_quote_outside_article_is_only_content_error():
         'Lỗi: doc: Chương II: đoạn nội dung trước Điều đầu tiên: "“Lạc chỗ"'
     ]
     assert [u.article for u in result.units] == [1, 2]
+
+
+def body(*items):
+    """Split of TextBlock/str items after Chương I; returns the result."""
+    blocks = [TextBlock(i) if isinstance(i, str) else i for i in ("Chương I", *items)]
+    return split(blocks, document="doc", name=NAME)
+
+
+def test_table_warning_in_lead_and_clause_not_in_text():
+    result = body("Điều 1. Tên", "Dẫn đầu:", TableBlock(), "1. Một:", TableBlock())
+    assert result.warnings == [
+        "Cảnh báo: doc: Điều 1: bỏ qua 1 bảng (chưa hỗ trợ)",
+        "Cảnh báo: doc: Điều 1 khoản 1: bỏ qua 1 bảng (chưa hỗ trợ)",
+    ]
+    assert [u.text for u in result.units] == ["Dẫn đầu:", "1. Một:"]
+
+
+def test_image_warning_not_in_text():
+    result = body("Điều 1. Tên", "1. Một.", "2. Hai:", ImageBlock(), "tiếp.")
+    assert result.warnings == [
+        "Cảnh báo: doc: Điều 1 khoản 2: bỏ qua 1 hình (chưa hỗ trợ)"
+    ]
+    assert [u.text for u in result.units] == ["1. Một.", "2. Hai:\ntiếp."]
+
+
+def test_numbered_paragraph_keeps_text_and_warns():
+    result = body(
+        "Điều 1. Tên", "1. Một:", TextBlock("Đánh số tự động;", numbered=True)
+    )
+    assert result.warnings == [
+        "Cảnh báo: doc: Điều 1 khoản 1: đoạn có số tự động, số không được giữ"
+    ]
+    assert [u.text for u in result.units] == ["1. Một:\nĐánh số tự động;"]
+
+
+def test_repeated_chapter_warns_before_next_article_in_order():
+    result = body(
+        "Điều 1. Tên", "Một.", "Chương I", TableBlock(), "Điều 2. Tên", "Hai."
+    )
+    assert result.warnings == [
+        "Cảnh báo: doc: Chương I xuất hiện lần 2 (trước Điều 2)",
+        "Cảnh báo: doc: Chương I: bỏ qua 1 bảng (chưa hỗ trợ)",
+    ]
+    assert result.chapters == 2
+
+
+def test_preamble_and_appendix_warnings_count_paragraphs_and_tables():
+    blocks = [
+        TextBlock("CHÍNH PHỦ"),
+        TableBlock(),
+        TextBlock("Căn cứ Luật;"),
+        TextBlock("Chương I"),
+        TextBlock("Điều 1. Tên"),
+        TextBlock("Một."),
+        TextBlock("Phụ lục I"),
+        TableBlock(),
+        TextBlock("Điều 1. Mẫu"),
+        TableBlock(),
+    ]
+    assert split(blocks, document="doc", name=NAME).warnings == [
+        "Cảnh báo: doc: bỏ qua phần mở đầu: 2 đoạn, 1 bảng",
+        "Cảnh báo: doc: bỏ qua phụ lục: 2 đoạn, 2 bảng",
+    ]
+
+
+def test_table_outside_article_warns_at_chapter_and_section():
+    result = body(
+        "Điều 1. Tên", "Một.", "Mục 1 - GIAO KẾT", TableBlock(), "Điều 2. Tên", "Hai."
+    )
+    assert result.warnings == [
+        "Cảnh báo: doc: Chương I Mục 1: bỏ qua 1 bảng (chưa hỗ trợ)"
+    ]
+
+
+def test_image_inside_quote_warns_at_clause_holding_quote():
+    result = body(
+        "Điều 1. Tên",
+        "1. Sửa:",
+        "\u201cĐiều 54. Trích",
+        "2. Trong trích dẫn;",
+        ImageBlock(),
+        "hết.\u201d",
+    )
+    assert result.warnings == [
+        "Cảnh báo: doc: Điều 1 khoản 1: bỏ qua 1 hình (chưa hỗ trợ)"
+    ]
+
+
+def test_repeated_chapter_without_article_after_has_no_suffix():
+    assert body("Điều 1. Tên", "Một.", "Chương I").warnings == [
+        "Cảnh báo: doc: Chương I xuất hiện lần 2"
+    ]
+
+
+def test_images_in_preamble_and_appendix_not_counted():
+    blocks = [
+        ImageBlock(),
+        TextBlock("Chương I"),
+        TextBlock("Điều 1. Tên"),
+        TextBlock("Một."),
+        TextBlock("Phụ lục I"),
+        ImageBlock(),
+    ]
+    assert split(blocks, document="doc", name=NAME).warnings == [
+        "Cảnh báo: doc: bỏ qua phụ lục: 1 đoạn, 0 bảng"
+    ]
 
 
 def test_splitter_does_not_import_docx_or_xml():
