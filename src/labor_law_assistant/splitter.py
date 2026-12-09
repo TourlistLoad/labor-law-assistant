@@ -38,6 +38,8 @@ class Split:
     units: list[Unit]
     # Chương heading lines, repeats included.
     chapters: int
+    # Whole stderr lines, "Lỗi: <id>: ...".
+    errors: list[str]
 
 
 def normalize(text: str) -> str:
@@ -54,6 +56,19 @@ def _heading(pattern: re.Pattern[str], text: str) -> tuple[str, str] | None:
     if name != name.upper():
         return None
     return match[1], name
+
+
+def _gap(kind: str, previous: int, number: int) -> str | None:
+    """Numbering error of a Điều/khoản; counting goes on from `number`."""
+    if number == previous + 1:
+        return None
+    if previous:
+        return f"sau {kind} {previous} là {kind} {number}"
+    return f"{kind} đầu tiên là {kind} {number}"
+
+
+def _where(article: int, clause: int | None) -> str:
+    return f"Điều {article}" if clause is None else f"Điều {article} khoản {clause}"
 
 
 @dataclass
@@ -79,7 +94,10 @@ class _Splitter:
         self.section: str | None = None
         self.expect_name = False
         self.article: _Article | None = None
-        self.in_quote = False
+        self.last_article = 0
+        # Where the open quote started, None when no quote is open.
+        self.quote_at: str | None = None
+        self.errors: list[str] = []
 
     def feed(self, block: Block) -> None:
         # Tables and images never go into text.
@@ -95,9 +113,10 @@ class _Splitter:
             self.phase = "appendix"
             return
 
-        if self.in_quote:
+        if self.quote_at is not None:
             self.article.lines().append(text)
-            self.in_quote = CLOSE_QUOTE not in text
+            if CLOSE_QUOTE in text:
+                self.quote_at = None
             return
 
         is_heading = any(p.match(text) for p in (CHAPTER, SECTION, ARTICLE))
@@ -116,23 +135,48 @@ class _Splitter:
             self.section = heading[0]
             self.expect_name = not heading[1]
         elif match := ARTICLE.match(text):
+            # Close first: "Điều 2 không có nội dung" comes before "sau Điều 2 …".
             self.close_article()
-            self.article = _Article(int(match[1]), match[2].strip(), self.chapter)
+            number = int(match[1])
+            if gap := _gap("Điều", self.last_article, number):
+                self.error(gap)
+            self.last_article = number
+            self.article = _Article(number, match[2].strip(), self.chapter)
         elif self.article is not None:
             if match := CLAUSE.match(text):
-                self.article.clauses.append((int(match[1]), []))
+                clauses = self.article.clauses
+                number = int(match[1])
+                if gap := _gap("khoản", clauses[-1][0] if clauses else 0, number):
+                    self.error(f"Điều {self.article.number}: {gap}")
+                clauses.append((number, []))
             self.article.lines().append(text)
-            self.in_quote = text.startswith(OPEN_QUOTE) and CLOSE_QUOTE not in text
+            if text.startswith(OPEN_QUOTE) and CLOSE_QUOTE not in text:
+                self.quote_at = self.where()
+        else:
+            # A “ here is content too: it never opens a quote outside a Điều.
+            head = text[:40]
+            self.error(f'{self.where()}: đoạn nội dung trước Điều đầu tiên: "{head}"')
+
+    def where(self) -> str:
+        """Điều/khoản of the current block, else Chương and the Mục if any."""
+        if self.article is None:
+            section = f" Mục {self.section}" if self.section is not None else ""
+            return f"Chương {self.chapter}{section}"
+        clauses = self.article.clauses
+        return _where(self.article.number, clauses[-1][0] if clauses else None)
+
+    def error(self, message: str) -> None:
+        self.errors.append(f"Lỗi: {self.document}: {message}")
 
     def close_article(self) -> None:
         article, self.article = self.article, None
         if article is None:
             return
+        if not article.lead and not article.clauses:
+            self.error(f"Điều {article.number} không có nội dung")
         parts = [(None, article.lead)] if article.lead else []
         for clause, lines in parts + article.clauses:
-            where = f"Điều {article.number}"
-            if clause is not None:
-                where += f" khoản {clause}"
+            where = _where(article.number, clause)
             self.units.append(
                 Unit(
                     document=self.document,
@@ -146,7 +190,8 @@ class _Splitter:
             )
 
     def end_body(self) -> None:
-        self.in_quote = False
+        if self.quote_at is not None:
+            self.error(f"{self.quote_at}: trích dẫn mở ở đây chưa đóng")
         self.close_article()
 
 
@@ -157,4 +202,4 @@ def split(blocks: list[Block], *, document: str, name: str) -> Split:
         splitter.feed(block)
     if splitter.phase == "body":
         splitter.end_body()
-    return Split(splitter.units, splitter.chapters)
+    return Split(splitter.units, splitter.chapters, splitter.errors)
