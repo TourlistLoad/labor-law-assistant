@@ -369,3 +369,7 @@ Mỗi PR dưới 300 dòng diff, một mục đích. ADR 002 đã được chố
 - Hình ở phần mở đầu và phụ lục không được đếm. Dòng cảnh báo "bỏ qua …" chỉ đếm đoạn và bảng.
 - Văn bản không có Chương nào (hoặc không có Điều nào) hiện ra 0 đơn vị, exit 0, không có lỗi. Đề
   nghị coi ca này là lỗi dữ liệu.
+- File đầu vào không phải docx thật (ví dụ `.doc` đổi đuôi, đã gặp với `nd-145-2020` ngày
+  2026-12-04) hiện ra traceback và exit 1. Đề nghị: `read_docx` đổi exception của python-docx
+  thành lỗi riêng của dự án, lệnh báo
+  `Lỗi: <id>: data/raw/<id>.docx không phải file .docx (hãy Save As .docx)` và exit 2.

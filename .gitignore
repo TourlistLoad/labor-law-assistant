@@ -18,5 +18,8 @@ dist/
 build/
 *.egg-info/
 
+# Generated corpus (uv run lla corpus build)
+data/corpus/
+
 # Claude Code local settings
 .claude/settings.local.json
