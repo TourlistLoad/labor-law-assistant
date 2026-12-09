@@ -1,4 +1,4 @@
-"""Command line entry point: `lla ask <question...>`."""
+"""Command line entry point: `lla ask <question...>` and `lla corpus build`."""
 
 import argparse
 import functools
@@ -12,6 +12,7 @@ from dataclasses import asdict
 
 import httpx
 
+from labor_law_assistant.corpus import build as build_corpus
 from labor_law_assistant.gemini import (
     DEFAULT_MODEL,
     RATE_LIMIT_STATUS,
@@ -71,6 +72,9 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command", required=True)
     ask = commands.add_parser("ask", help="hỏi một câu về luật lao động Việt Nam")
     ask.add_argument("question", nargs="+", help="câu hỏi, có thể gồm nhiều từ")
+    corpus = commands.add_parser("corpus", help="kho văn bản luật")
+    actions = corpus.add_subparsers(dest="action", required=True)
+    actions.add_parser("build", help="tạo data/corpus/*.jsonl từ data/raw/")
     return parser
 
 
@@ -175,6 +179,10 @@ def main(
     except SystemExit as exit_:
         # argparse has already printed usage to stderr: 2 for bad syntax, 0 for -h.
         return int(exit_.code or 0)
+
+    if args.command == "corpus":
+        # Before the key is read: building the corpus uses neither env nor ask.
+        return build_corpus()
 
     key = env.get("GEMINI_API_KEY", "").strip()
 
