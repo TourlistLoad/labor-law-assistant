@@ -357,3 +357,15 @@ Mỗi PR dưới 300 dòng diff, một mục đích. ADR 002 đã được chố
   bảng đầu tiên xuất hiện **sau** đoạn `Điều 55.` nằm trước `Điều 56.`. ND 145 còn 1 bảng ở
   phần mở đầu, nên bảng đầu tiên của cả file không nằm trong Điều 55. Test PR (a) kiểm theo
   cách hiểu này.
+- Tiêu chí "Bảng, hình, đoạn có số tự động: … không có trong `text`" nên viết lại: đoạn có số tự
+  động **giữ chữ** trong `text`, chỉ mất số, kèm cảnh báo (đã chốt ở PR b1).
+- Bảng/hình nằm ngoài Điều (sau tiêu đề Chương/Mục, trước Điều kế tiếp): vị trí cảnh báo là
+  `Chương N` hoặc `Chương N Mục M`, giống câu chữ lỗi "nội dung trước Điều đầu tiên".
+- Bảng/hình nằm trong trích dẫn: vị trí cảnh báo là khoản đang chứa trích dẫn, hoặc `Điều N` nếu
+  trích dẫn nằm trong phần dẫn đầu.
+- `Chương` lặp mà sau đó không còn Điều nào: dòng cảnh báo bỏ phần `(trước Điều N)`.
+- Đoạn mở đầu bằng `“` nằm ngoài Điều: chỉ báo lỗi "nội dung trước Điều đầu tiên", không mở trích
+  dẫn.
+- Hình ở phần mở đầu và phụ lục không được đếm. Dòng cảnh báo "bỏ qua …" chỉ đếm đoạn và bảng.
+- Văn bản không có Chương nào (hoặc không có Điều nào) hiện ra 0 đơn vị, exit 0, không có lỗi. Đề
+  nghị coi ca này là lỗi dữ liệu.

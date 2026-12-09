@@ -81,10 +81,12 @@ def test_quote_over_many_paragraphs_stays_in_its_clause():
         "1a. Bổ sung.",
         "Hết trích dẫn.\u201d.",
     ]
-    assert units(*quote, "2. Khoản hai.") == [
+    result = run("Chương I", "Điều 1. Tên", *quote, "2. Khoản hai.")
+    assert [(u.article, u.clause, u.text) for u in result.units] == [
         (1, 1, "\n".join(quote)),
         (1, 2, "2. Khoản hai."),
     ]
+    assert result.errors == []
 
 
 def test_open_quote_mid_paragraph_does_not_open_quote():
@@ -188,6 +190,119 @@ def test_only_first_paragraph_after_bare_heading_is_name():
     assert units(
         "Một.", "Chương II", "TÊN CHƯƠNG", "DÒNG HOA THỨ HAI", "Điều 2. Tên", "Hai."
     ) == [(1, None, "Một."), (2, None, "Hai.")]
+
+
+def errors(*paragraphs):
+    """Errors of a body that starts with Chương I and Điều 1."""
+    return run("Chương I", "Điều 1. Tên", *paragraphs).errors
+
+
+def test_article_gap_reported_once():
+    assert errors(
+        "Một.", "Điều 2. Tên", "Hai.", "Điều 4. Tên", "Bốn.", "Điều 5. Tên", "Năm."
+    ) == ["Lỗi: doc: sau Điều 2 là Điều 4"]
+
+
+def test_clause_gap_reported_once():
+    assert errors("1. Một.", "2. Hai.", "4. Bốn.", "5. Năm.") == [
+        "Lỗi: doc: Điều 1: sau khoản 2 là khoản 4"
+    ]
+
+
+def test_first_article_not_one():
+    assert run("Chương I", "Điều 2. Tên", "Hai.").errors == [
+        "Lỗi: doc: Điều đầu tiên là Điều 2"
+    ]
+
+
+def test_first_clause_after_lead_not_one():
+    assert errors("Dẫn đầu:", "2. Hai.") == [
+        "Lỗi: doc: Điều 1: khoản đầu tiên là khoản 2"
+    ]
+
+
+def test_article_with_title_only_has_no_content():
+    result = run("Chương I", "Điều 1. Tên", "Điều 2. Tên", "Hai.")
+    assert result.errors == ["Lỗi: doc: Điều 1 không có nội dung"]
+    assert [u.article for u in result.units] == [2]
+
+
+def test_article_with_only_a_table_has_no_content():
+    items = [
+        TextBlock("Chương I"),
+        TextBlock("Điều 1. Tên"),
+        TableBlock(),
+        TextBlock("Điều 2. Tên"),
+        TextBlock("Hai."),
+    ]
+    assert split(items, document="doc", name=NAME).errors == [
+        "Lỗi: doc: Điều 1 không có nội dung"
+    ]
+
+
+def test_empty_article_reported_before_the_gap_after_it():
+    assert errors("Một.", "Điều 2. Tên", "Điều 4. Tên", "Bốn.") == [
+        "Lỗi: doc: Điều 2 không có nội dung",
+        "Lỗi: doc: sau Điều 2 là Điều 4",
+    ]
+
+
+def test_content_after_named_section_is_error_not_joined():
+    result = run(
+        "Chương II",
+        "Điều 1. Tên",
+        "Một.",
+        "Mục 1 - GIAO KẾT",
+        "Lạc chỗ.",
+        "Điều 2. Tên",
+    )
+    assert result.errors == [
+        'Lỗi: doc: Chương II Mục 1: đoạn nội dung trước Điều đầu tiên: "Lạc chỗ."',
+        "Lỗi: doc: Điều 2 không có nội dung",
+    ]
+    assert [u.text for u in result.units] == ["Một."]
+
+
+def test_content_after_bare_chapter_is_error_not_name():
+    assert errors(
+        "Một.",
+        "Chương III",
+        "Người lao động có quyền đơn phương chấm dứt hợp đồng lao động.",
+        "Điều 2. Tên",
+        "Hai.",
+    ) == [
+        "Lỗi: doc: Chương III: đoạn nội dung trước Điều đầu tiên: "
+        '"Người lao động có quyền đơn phương chấm "'
+    ]
+
+
+def test_unclosed_quote_reports_where_it_opened():
+    assert errors("1. Sửa:", "“Điều 54. Trích", "2. Chưa đóng.") == [
+        "Lỗi: doc: Điều 1 khoản 1: trích dẫn mở ở đây chưa đóng"
+    ]
+
+
+def test_errors_in_two_articles_all_reported():
+    assert errors("1. Một.", "3. Ba.", "Điều 2. Tên", "Điều 3. Tên", "Ba.") == [
+        "Lỗi: doc: Điều 1: sau khoản 1 là khoản 3",
+        "Lỗi: doc: Điều 2 không có nội dung",
+    ]
+
+
+def test_open_quote_outside_article_is_only_content_error():
+    result = run(
+        "Chương I",
+        "Điều 1. Tên",
+        "Một.",
+        "Chương II",
+        "“Lạc chỗ",
+        "Điều 2. Tên",
+        "Hai.",
+    )
+    assert result.errors == [
+        'Lỗi: doc: Chương II: đoạn nội dung trước Điều đầu tiên: "“Lạc chỗ"'
+    ]
+    assert [u.article for u in result.units] == [1, 2]
 
 
 def test_splitter_does_not_import_docx_or_xml():
